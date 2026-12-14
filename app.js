@@ -11,16 +11,17 @@ if ('serviceWorker' in navigator) {
 }
 
 /**
- * Generate a built-in synthetic test image (sky, mountains, foliage, 8 HSL swatches, skin tones, grayscale ramp).
- * @param {number} [width=720]
- * @param {number} [height=450]
+ * Generate a built-in high-DPI synthetic test image (sky, mountains, foliage, 8 HSL swatches, skin tones, grayscale ramp).
+ * @param {number} [width=1440]
+ * @param {number} [height=900]
  * @returns {{imageData: ImageData, thumbUrl: string}}
  */
-function createBuiltInTestImage(width = 720, height = 450) {
+function createBuiltInTestImage(width = 1440, height = 900) {
   const c = document.createElement('canvas');
   c.width = width;
   c.height = height;
   const ctx = c.getContext('2d');
+  const s = width / 720;
 
   const sky = ctx.createLinearGradient(0, 0, 0, height * 0.58);
   sky.addColorStop(0, '#1e4e8c');
@@ -30,7 +31,7 @@ function createBuiltInTestImage(width = 720, height = 450) {
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, width, height * 0.58);
 
-  const sun = ctx.createRadialGradient(width * 0.72, height * 0.36, 8, width * 0.72, height * 0.36, 150);
+  const sun = ctx.createRadialGradient(width * 0.72, height * 0.36, 8 * s, width * 0.72, height * 0.36, 150 * s);
   sun.addColorStop(0, 'rgba(255, 248, 220, 0.95)');
   sun.addColorStop(0.35, 'rgba(255, 200, 130, 0.45)');
   sun.addColorStop(1, 'rgba(255, 180, 100, 0)');
@@ -71,18 +72,18 @@ function createBuiltInTestImage(width = 720, height = 450) {
     '#28a6b5', '#2f6fd6', '#7e4dd2', '#d64595',
     '#f3d2bd', '#d9a482', '#a86e4c', '#5b3826'
   ];
-  const pad = 16;
-  const gap = 8;
+  const pad = Math.round(16 * s);
+  const gap = Math.round(8 * s);
   const swW = (width - pad * 2 - gap * (swatches.length - 1)) / swatches.length;
-  const swY = height * 0.715;
-  const swH = 48;
+  const swY = Math.round(height * 0.715);
+  const swH = Math.round(48 * s);
   swatches.forEach((col, i) => {
     ctx.fillStyle = col;
-    ctx.fillRect(pad + i * (swW + gap), swY, swW, swH);
+    ctx.fillRect(Math.round(pad + i * (swW + gap)), swY, Math.round(swW), swH);
   });
 
-  const rampY = swY + swH + 14;
-  const rampH = 26;
+  const rampY = swY + swH + Math.round(14 * s);
+  const rampH = Math.round(26 * s);
   const gray = ctx.createLinearGradient(pad, 0, width - pad, 0);
   gray.addColorStop(0, '#000000');
   gray.addColorStop(0.5, '#808080');
@@ -91,12 +92,18 @@ function createBuiltInTestImage(width = 720, height = 450) {
   ctx.fillRect(pad, rampY, width - pad * 2, rampH);
 
   ctx.strokeStyle = 'rgba(255,255,255,0.2)';
-  ctx.lineWidth = 1;
+  ctx.lineWidth = Math.max(1, Math.round(s));
   ctx.strokeRect(pad, rampY, width - pad * 2, rampH);
+
+  // Compact thumbnail for strip
+  const tc = document.createElement('canvas');
+  tc.width = 160;
+  tc.height = 100;
+  tc.getContext('2d').drawImage(c, 0, 0, 160, 100);
 
   return {
     imageData: ctx.getImageData(0, 0, width, height),
-    thumbUrl: c.toDataURL('image/jpeg', 0.75)
+    thumbUrl: tc.toDataURL('image/jpeg', 0.8)
   };
 }
 
@@ -110,8 +117,8 @@ function loadImageFile(file) {
     const img = new Image();
     const url = URL.createObjectURL(file);
     img.onload = () => {
-      // Main preview buffer (capped at 1200px wide for fast live LUT rendering)
-      const maxW = 1200;
+      // Main preview buffer (capped at 1600px wide for crisp HiDPI live LUT rendering)
+      const maxW = 1600;
       const scale = Math.min(1, maxW / img.width);
       const w = Math.max(1, Math.round(img.width * scale));
       const h = Math.max(1, Math.round(img.height * scale));

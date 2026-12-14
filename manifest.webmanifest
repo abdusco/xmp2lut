@@ -1,0 +1,17 @@
+{
+  "name": "XMP to LUT Converter",
+  "short_name": "XMP2LUT",
+  "description": "Inspect Adobe Lightroom .xmp presets and convert them to 3D .cube LUTs offline.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0e1015",
+  "theme_color": "#0e1015",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0e1015" />
+  <title>XMP2LUT — Lightroom Preset to .cube LUT Converter</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="module" src="./app.js"></script>
+  <script defer src="./vendor/alpine.min.js"></script>
+</head>
+<body>
+  <div
+    class="app-shell"
+    x-data="xmp2lut"
+    x-cloak
+    @dragenter.window.prevent="dragCounter++; draggingWindow = true"
+    @dragover.window.prevent
+    @dragleave.window.prevent="dragCounter = Math.max(0, dragCounter - 1); if (dragCounter === 0) draggingWindow = false"
+    @drop.window.prevent="handleDrop($event)"
+  >
+    <!-- Global Drag Overlay -->
+    <div class="window-drop-overlay" x-show="draggingWindow" x-transition.opacity>
+      <div class="window-drop-box">
+        <div class="window-drop-title">Drop files anywhere</div>
+        <div class="window-drop-sub"><code>.xmp</code> presets load into your library · Images add to the preview strip</div>
+      </div>
+    </div>
+
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="./icon.svg" alt="XMP2LUT" />
+        <span>XMP2LUT</span>
+        <span class="brand-sub">Lightroom .xmp → 3D .cube · 100% local & offline</span>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="btn btn-sm" x-show="installPrompt" @click="installPwa">
+          Install App
+        </button>
+        <button
+          class="btn"
+          :disabled="selectedCount === 0 || isExporting"
+          @click="exportSelectedZip"
+        >
+          <span x-text="isExporting ? 'Building ZIP…' : `Batch Export ZIP (${selectedCount})`"></span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Left Sidebar: Preset Library -->
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <div
+          class="dropzone"
+          :class="{ dragging: draggingFiles }"
+          @click="$refs.xmpInput.click()"
+          @dragover.prevent.stop="draggingFiles = true"
+          @dragleave.prevent.stop="draggingFiles = false"
+          @drop.prevent.stop="handleDrop($event)"
+        >
+          <strong>Drop, paste (⌘V), or pick .xmp</strong>
+          <div class="dropzone-actions">
+            <button type="button" class="btn btn-sm" @click.stop="$refs.xmpInput.click()">Files</button>
+            <button type="button" class="btn btn-sm" @click.stop="$refs.folderInput.click()">Folder</button>
+          </div>
+          <input
+            type="file"
+            x-ref="xmpInput"
+            accept=".xmp"
+            multiple
+            hidden
+            @change="handleFiles($event.target.files); $event.target.value = ''"
+          />
+          <input
+            type="file"
+            x-ref="folderInput"
+            webkitdirectory
+            multiple
+            hidden
+            @change="handleFiles($event.target.files); $event.target.value = ''"
+          />
+        </div>
+
+        <div class="search-row" x-show="library.length > 0">
+          <input
+            type="search"
+            placeholder="Filter presets or packs…"
+            x-model="search"
+          />
+        </div>
+
+        <div class="select-bar" x-show="library.length > 0">
+          <span x-text="`${filteredLibrary.length} saved locally`"></span>
+          <div style="display:flex; gap:2px;">
+            <button class="btn btn-ghost btn-sm" @click="selectAllVisible(true)">All</button>
+            <button class="btn btn-ghost btn-sm" @click="selectAllVisible(false)">None</button>
+            <button class="btn btn-danger-ghost btn-sm" @click="clearLibrary" title="Clear local library">Clear</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="preset-list">
+        <template x-for="grp in groupedLibrary" :key="grp.group">
+          <div>
+            <div class="group-header" @click="toggleGroup(grp.group)">
+              <span x-text="grp.group"></span>
+              <span x-text="`${collapsedGroups[grp.group] ? '+' : '−'} ${grp.items.length}`"></span>
+            </div>
+
+            <div x-show="!collapsedGroups[grp.group]">
+              <template x-for="item in grp.items" :key="item.id">
+                <div
+                  class="preset-item"
+                  :class="{ active: item.id === activeId }"
+                  @click="selectPreset(item.id)"
+                >
+                  <input
+                    type="checkbox"
+                    x-model="item.selected"
+                    @click.stop
+                  />
+                  <span class="preset-item-name" x-text="item.name" :title="item.name"></span>
+                  <button
+                    type="button"
+                    class="preset-del-btn"
+                    title="Remove preset"
+                    @click.stop="removePreset(item.id)"
+                  >×</button>
+                </div>
+              </template>
+            </div>
+          </div>
+        </template>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Empty State Onboarding -->
+      <template x-if="!activePreset">
+        <div class="empty-state">
+          <h2>Load Your Lightroom Presets</h2>
+          <p>
+            Drop any number of <code>.xmp</code> files anywhere, paste them with <code>⌘V</code>, or pick your Lightroom presets folder.
+            Everything stays <strong>100% private in your browser</strong> (saved locally via IndexedDB, never uploaded).
+          </p>
+
+          <div class="empty-cta-row">
+            <button class="btn btn-primary" @click="$refs.folderInput.click()">Pick Presets Folder…</button>
+            <button class="btn" @click="$refs.xmpInput.click()">Select .xmp Files…</button>
+          </div>
+
+          <div class="paths-box">
+            <div class="paths-title">Where Lightroom stores .xmp presets</div>
+            <template x-for="p in lightroomPaths" :key="p.path">
+              <div class="path-row">
+                <div class="path-info">
+                  <div class="path-label" x-text="p.label"></div>
+                  <code class="path-code" x-text="p.path" :title="p.path"></code>
+                </div>
+                <button class="btn btn-sm" @click="copyPath(p.path)">Copy</button>
+              </div>
+            </template>
+            <div class="paths-tip">
+              macOS tip: Click <strong>Pick Presets Folder…</strong>, press <code>⌘⇧G</code> in the dialog, and paste a path above.
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <template x-if="activePreset">
+        <div style="display:flex; flex-direction:column; gap:18px;">
+
+          <!-- Header & Export Controls -->
+          <div class="preset-header">
+            <div>
+              <h1 class="preset-title" x-text="activePreset.name"></h1>
+              <div class="preset-meta">
+                <span class="pill" x-show="activeEntry?.group" x-text="activeEntry?.group"></span>
+                <span class="pill pill-ok" x-text="`✓ ${activePreset.activeTranslatedCount} translated`"></span>
+                <span
+                  class="pill pill-warn"
+                  x-show="activePreset.activeSkippedCount > 0"
+                  x-text="`⚠ ${activePreset.activeSkippedCount} skipped (non-LUT)`"
+                ></span>
+                <span class="pill" x-show="activePreset.processVersion" x-text="`PV ${activePreset.processVersion}`"></span>
+              </div>
+            </div>
+
+            <div class="export-controls">
+              <label class="control-group">
+                <span>Grid</span>
+                <select x-model="lutSize">
+                  <option value="17">17³ (Fast)</option>
+                  <option value="33">33³ (Standard)</option>
+                  <option value="65">65³ (High)</option>
+                </select>
+              </label>
+
+              <label class="control-group">
+                <span>Strength</span>
+                <input type="range" min="0" max="100" step="1" x-model.number="lutAmount" />
+                <span style="min-width:34px; font-family:var(--mono);" x-text="`${lutAmount}%`"></span>
+              </label>
+
+              <button
+                class="btn btn-primary"
+                :disabled="activePreset.activeTranslatedCount === 0"
+                :title="activePreset.activeTranslatedCount === 0 ? 'No LUT-translatable color or tone settings in this preset' : 'Download 3D .cube LUT'"
+                @click="exportSingle"
+              >
+                Download .cube
+              </button>
+            </div>
+          </div>
+
+          <!-- Full-Width Live Preview Card with Multi-Image Thumbnail Strip on Top -->
+          <section class="card">
+            <div class="card-header">
+              <h2 class="card-title">Live LUT Preview</h2>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <button
+                  class="btn btn-sm"
+                  @click="showBeforeOnly = !showBeforeOnly"
+                  x-text="showBeforeOnly ? 'Showing: Original' : 'Split Compare'"
+                ></button>
+                <button class="btn btn-sm" @click="$refs.imgInput.click()">
+                  Add Photos…
+                </button>
+                <input
+                  type="file"
+                  x-ref="imgInput"
+                  accept="image/*"
+                  multiple
+                  hidden
+                  @change="handlePreviewImages($event.target.files); $event.target.value = ''"
+                />
+              </div>
+            </div>
+
+            <!-- Thumbnail Strip -->
+            <div class="thumb-strip">
+              <template x-for="img in previewImages" :key="img.id">
+                <div
+                  class="thumb-item"
+                  :class="{ active: img.id === activeImageId }"
+                  :title="img.name"
+                  @click="selectImage(img.id)"
+                >
+                  <img :src="img.thumbUrl" :alt="img.name" />
+                  <span class="thumb-caption" x-text="img.name"></span>
+                  <button
+                    type="button"
+                    class="thumb-del"
+                    x-show="!img.builtin"
+                    title="Remove photo"
+                    @click.stop="removeImage(img.id)"
+                  >×</button>
+                </div>
+              </template>
+              <button
+                type="button"
+                class="thumb-add"
+                title="Add one or more photos (or drag & drop / ⌘V)"
+                @click="$refs.imgInput.click()"
+              >
+                <span>+</span>
+                <small>Add</small>
+              </button>
+            </div>
+
+            <div
+              class="preview-stage"
+              :class="{ 'preview-dragging': draggingPreview }"
+              x-ref="previewStage"
+              @dragover.prevent.stop="draggingPreview = true"
+              @dragleave.prevent.stop="draggingPreview = false"
+              @drop.prevent.stop="handlePreviewDrop($event)"
+              @mousedown="isDraggingSplit = true; updateSplit($event)"
+              @mousemove="if (isDraggingSplit) updateSplit($event)"
+              @mouseup.window="isDraggingSplit = false"
+              @touchstart.passive="isDraggingSplit = true; updateSplit($event)"
+              @touchmove.passive="if (isDraggingSplit) updateSplit($event)"
+              @touchend.window="isDraggingSplit = false"
+            >
+              <canvas x-ref="beforeCanvas"></canvas>
+              <canvas
+                x-ref="afterCanvas"
+                :style="`clip-path: inset(0 0 0 ${showBeforeOnly ? 100 : splitPos}%)`"
+              ></canvas>
+
+              <template x-if="!showBeforeOnly">
+                <div>
+                  <div class="split-line" :style="`left: ${splitPos}%`"></div>
+                  <div class="split-handle" :style="`left: ${splitPos}%`">⇄</div>
+                  <span class="preview-label left">Before</span>
+                  <span class="preview-label right" x-text="`After (${lutAmount}%)`"></span>
+                </div>
+              </template>
+
+              <div class="preview-drop-hint" x-show="draggingPreview">
+                Drop image(s) to add to preview strip
+              </div>
+            </div>
+            <div style="font-size:11px; color:var(--text-dim); text-align:center;">
+              Tip: Drop or paste (⌘V) any number of photos — click thumbnails above to switch
+            </div>
+          </section>
+
+          <!-- Below Preview: Point Tone Curve + Settings Inspector -->
+          <div class="bottom-grid">
+            <!-- Tone Curve Card -->
+            <section class="card curve-card">
+              <div class="card-header">
+                <h2 class="card-title">Point Tone Curves</h2>
+                <span
+                  style="font-size:11px; color:var(--text-dim);"
+                  x-text="curveMeta.length ? `${curveMeta.length} active` : 'Linear'"
+                ></span>
+              </div>
+
+              <canvas class="curve-canvas" x-ref="curveCanvas"></canvas>
+
+              <div class="curve-legend">
+                <template x-for="c in curveMeta" :key="c.key">
+                  <span
+                    class="curve-legend-item"
+                    :class="{
+                      active: hoveredCurve === c.key,
+                      dimmed: hoveredCurve && hoveredCurve !== c.key
+                    }"
+                    @mouseenter="hoveredCurve = c.key"
+                    @mouseleave="hoveredCurve = null"
+                  >
+                    <span class="legend-dot" :style="`background:${c.color}`"></span>
+                    <span x-text="`${c.label} (${c.pts.length} pts)`"></span>
+                  </span>
+                </template>
+                <span x-show="curveMeta.length === 0">No custom point curve points</span>
+              </div>
+            </section>
+
+            <!-- Settings Inspector -->
+            <section style="min-width:0;">
+              <div class="card-header" style="margin-bottom: 12px;">
+                <h2 class="card-title">Preset Settings Inspector</h2>
+                <label style="display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text-muted); cursor:pointer;">
+                  <input type="checkbox" x-model="showAllSettings" style="accent-color:var(--accent);" />
+                  Show default (zero) values
+                </label>
+              </div>
+
+              <div class="panels-grid">
+                <template x-for="panel in inspectorPanels" :key="panel.name">
+                  <div class="panel-card" :class="{ skipped: panel.isSkipped }">
+                    <div class="panel-card-title">
+                      <span x-text="panel.name"></span>
+                      <span x-text="panel.items.length"></span>
+                    </div>
+
+                    <div class="chips-list">
+                      <template x-for="s in panel.items" :key="s.key">
+                        <div
+                          class="setting-chip"
+                          :class="{ inactive: !s.isActive, 'skipped-chip': !s.translatable }"
+                          :title="s.reason || `${s.label}: ${s.formatted}`"
+                        >
+                          <span class="color-dot" x-show="s.color" :style="`background:${s.color}`"></span>
+                          <span class="setting-chip-label" x-text="s.label"></span>
+                          <span class="setting-chip-val" x-text="s.formatted"></span>
+                        </div>
+                      </template>
+                    </div>
+
+                    <div class="skip-reason" x-show="panel.isSkipped">
+                      Not representable in a point-wise 3D LUT (spatial, procedural, geometric, or proprietary).
+                    </div>
+                  </div>
+                </template>
+              </div>
+            </section>
+          </div>
+
+        </div>
+      </template>
+    </main>
+
+    <!-- Toast -->
+    <div class="status-toast" x-show="toast" x-transition.opacity x-text="toast"></div>
+  </div>
+</body>
+</html>
